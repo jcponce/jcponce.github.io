@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mysterious rotating circles</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+    }
+  </style>
+  <script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+
+<body>
+  <script type="module">
+    /*
+     * Mysterious rotating circles (Three.js version)
+     * Original p5.js video: https://youtu.be/KlNOszFY3GI
+     * Author: Juan Carlos Ponce Campuzano
+     * https://www.patreon.com/jcponce
+     */
+    import * as THREE from 'three';
+    import { Line2 } from 'three/addons/lines/Line2.js';
+    import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+    import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+
+    const s = 0.71803398875;
+    const n = 50;
+    let t = 0;
+    let size = 200;          // base radius in pixels, updated on resize
+
+    // Renderer, scene, camera (1 unit = 1 CSS pixel)
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+
+    // One shared unit circle; each Line2 is scaled to its radius
+    const SEGMENTS = 256;
+    const pts = [];
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const a = (i / SEGMENTS) * Math.PI * 2;
+      pts.push(Math.cos(a), Math.sin(a), 0);
+    }
+    const geometry = new LineGeometry();
+    geometry.setPositions(pts);
+
+    const circles = [];
+    for (let k = 0; k <= n; k++) {
+      const color = new THREE.Color().setHSL((0.65 + k / n) % 1, 1, 0.5); // HSB(h,1,1)
+      const material = new LineMaterial({ color, linewidth: 3, worldUnits: false });
+      const line = new Line2(geometry, material);
+      scene.add(line);
+      circles.push(line);
+    }
+
+    function resize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      renderer.setSize(w, h);
+      camera.left = -w / 2;
+      camera.right = w / 2;
+      camera.top = h / 2;
+      camera.bottom = -h / 2;
+      camera.updateProjectionMatrix();
+
+      size = Math.min(w, h) / 2 - 20;
+      const lw = Math.max(size / 230, 0.5); // scale stroke widths with screen size
+      circles.forEach((line, k) => {
+        line.material.resolution.set(w, h);
+        line.material.linewidth = (3 - (k / n) * 2.5) * lw;
+      });
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function easing(t) {
+      return Math.PI * Math.cos(t / 2 - Math.PI) + Math.PI;
+    }
+
+    function update(angle) {
+      let x = 0, y = 0;
+      for (let k = 0; k <= n; k++) {
+        if (k > 0) {
+          const f = s ** (k - 1) * (1 - s) * size;
+          x += f * Math.cos(k * angle);
+          y += f * Math.sin(k * angle);   // y is up in three.js
+        }
+        const c = circles[k];
+        c.position.set(x, y, 0);
+        c.scale.setScalar(s ** k * size);
+      }
+    }
+
+    renderer.setAnimationLoop(() => {
+      update(easing(t));
+      t += 0.005;
+      if (t >= Math.PI * 2) t = 0;
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+
+</html>
