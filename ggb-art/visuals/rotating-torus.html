@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Rotating Tori</title>
+  <meta name="claude:search"
+    content="An interactive 3D animation of three interlocking tori (lilac, teal and magenta) tumbling about two axes at once, drawn with Three.js. Drag to orbit, scroll to zoom, with play, pause and a time slider. Looks like a GeoGebra 3D surface of revolution animation.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    :root {
+      --bg: #000;
+      --fg: #ccc;
+      box-sizing: border-box;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #ui {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #ui input {
+      flex: 1;
+      accent-color: #c020f0;
+    }
+
+    #ui button {
+      background: #222;
+      color: var(--fg);
+      border: 1px solid #444;
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+
+    #tv {
+      min-width: 5.5em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <button id="play">Pause</button>
+    <input id="slider" type="range" min="0" max="6.28318" step="0.01" value="0" aria-label="t">
+    <span id="tv">t = 0.00</span>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 200);
+    camera.up.set(0, 0, 1); // z up, as in GeoGebra
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+    const key = new THREE.DirectionalLight(0xffffff, 0.8); 
+    key.position.set(10, -15, 20); 
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.35); 
+    fill.position.set(-15, 10, -5); 
+    scene.add(fill);
+
+    // circle (x-c)^2 + y^2 = 0.8 revolved about the y axis -> torus, major radius c, minor radius sqrt(0.8)
+    const minor = Math.sqrt(0.8);
+    function torus(major, color) {
+      const g = new THREE.TorusGeometry(major, minor, 48, 180);
+      g.rotateX(Math.PI / 2); // TorusGeometry's axis is z; GeoGebra's is the y axis
+      const m = new THREE.Mesh(g, new THREE.MeshPhongMaterial({ 
+        color, shininess: 20, specular: 0x555555 
+      }));
+      scene.add(m);
+      return m;
+    }
+    const AX = { 
+      x: new THREE.Vector3(1, 0, 0), 
+      y: new THREE.Vector3(0, 1, 0), 
+      z: new THREE.Vector3(0, 0, 1) 
+    };
+    const L = new THREE.Vector3(1, 1, 1).normalize();
+    const items = [
+      { mesh: torus(10, 0xc39bff), axis: AX.x },
+      { mesh: torus(7, 0x3fa0c8), axis: AX.y },
+      { mesh: torus(4, 0xc020f0), axis: AX.z }
+    ];
+    const qa = new THREE.Quaternion(), ql = new THREE.Quaternion();
+    function update(t) {
+      ql.setFromAxisAngle(L, t);
+      for (const it of items) {
+        qa.setFromAxisAngle(it.axis, t);
+        it.mesh.quaternion.copy(ql).multiply(qa); // rotate about the axis first, then about the line (1,1,1)
+      }
+    }
+
+    // simple orbit controls
+    let az = 0.6, el = 0.45, dist = 36, drag = null;
+    function placeCamera() {
+      camera.position.set(dist * Math.cos(el) * Math.cos(az), dist * Math.cos(el) * Math.sin(az), dist * Math.sin(el));
+      camera.lookAt(0, 0, 0);
+    }
+    canvas.addEventListener('pointerdown', e => { 
+      drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; 
+    });
+    canvas.addEventListener('pointerup', () => { 
+      drag = null; canvas.style.cursor = 'grab'; 
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!drag) return;
+      az -= (e.clientX - drag[0]) * 0.008;
+      el = Math.max(-1.5, Math.min(1.5, el + (e.clientY - drag[1]) * 0.008));
+      drag = [e.clientX, e.clientY];
+    });
+    canvas.addEventListener('wheel', e => { 
+      e.preventDefault(); 
+      dist = Math.max(15, Math.min(90, dist * Math.exp(e.deltaY * 0.001))); 
+    }, { passive: false });
+
+    function resize() {
+      const w = innerWidth, h = innerHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    addEventListener('resize', resize); resize();
+
+    const slider = document.getElementById('slider'), tv = document.getElementById('tv'), btn = document.getElementById('play');
+    let t = 0, playing = true, last = performance.now();
+    const SPEED = 0.4; // radians per second
+    btn.onclick = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; };
+    slider.oninput = () => { t = parseFloat(slider.value); };
+
+    function frame(now) {
+      const dt = (now - last) / 1000; last = now;
+      if (playing) { t = (t + SPEED * dt) % (2 * Math.PI); slider.value = t; }
+      tv.textContent = 't = ' + t.toFixed(2);
+      update(t);
+      placeCamera();
+      renderer.render(scene, camera);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+
+</html>

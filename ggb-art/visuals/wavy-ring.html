@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Wavy Ring</title>
+  <meta name="claude:search"
+    content="An animated ring drawn with Three.js from three overlapping translucent curves in blue, red and tan. Localised zigzag bursts travel around the circle; a single slider sets how many bursts there are, from 1 to 10. Looks like a GeoGebra polar curve animation.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    :root {
+      --bg: #000;
+      --fg: #ccc;
+      box-sizing: border-box;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #ui {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #ui input {
+      flex: 1;
+      accent-color: rgb(136, 178, 204);
+    }
+
+    #ui button {
+      background: #222;
+      color: var(--fg);
+      border: 1px solid #444;
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    #nv {
+      min-width: 3.5em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <label for="slider">n</label>
+    <input id="slider" type="range" min="1" max="10" step="1" value="5">
+    <span id="nv">n = 5</span>
+    <button id="rand">Randomize colors</button>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const N = 4000, HW = 0.19, PI = Math.PI;
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    const scene = new THREE.Scene();
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+
+    // the three curves differ only in y (a phase shift inside the sine); each gets a colour
+    const CURVES = [
+      { y: -0.09, color: 0x2a10b0, z: 0.00 },
+      { y: 0.09, color: 0xb03a3a, z: 0.01 },
+      { y: 0, color: 0xe6b08c, z: 0.02 }
+    ].map((cfg, k) => {
+      const pos = new Float32Array(N * 2 * 3), idx = [];
+      for (let i = 0; i < N - 1; i++) { 
+        const v = i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); 
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      // equal depth inside one mesh + depth test means overlaps within a curve don't blend twice
+      const mat = new THREE.MeshBasicMaterial({ 
+        color: cfg.color, 
+        transparent: true, 
+        opacity: 0.62, 
+        side: THREE.DoubleSide 
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false; 
+      mesh.renderOrder = k; 
+      mesh.position.z = cfg.z;
+      scene.add(mesh);
+      return { cfg, mat, pos, geo, pts: new Float32Array(N * 2) };
+    });
+
+    function update(n, t) {
+      const p = 2 * PI / n;
+      const F = x => x - p * (1 + Math.floor(x / p - 0.5));
+      for (const C of CURVES) {
+        const P = C.pts;
+        for (let i = 0; i < N; i++) {
+          const u = -PI + 2 * PI * i / (N - 1);
+          const g = Math.exp(-Math.pow(n * F(u - t), 2));
+          const r = 4 + g * Math.sin(16 * (u + C.cfg.y));
+          P[i * 2] = r * Math.cos(u); P[i * 2 + 1] = r * Math.sin(u);
+        }
+        for (let i = 0; i < N; i++) {
+          const a = Math.max(i - 1, 0) * 2, b = Math.min(i + 1, N - 1) * 2;
+          const dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], l = Math.hypot(dx, dy) || 1;
+          const nx = -dy / l * HW, ny = dx / l * HW, o = i * 6;
+          C.pos[o] = P[i * 2] + nx; C.pos[o + 1] = P[i * 2 + 1] + ny;
+          C.pos[o + 3] = P[i * 2] - nx; C.pos[o + 4] = P[i * 2 + 1] - ny;
+        }
+        C.geo.attributes.position.needsUpdate = true;
+      }
+    }
+
+    function resize() {
+      const w = innerWidth, h = innerHeight, asp = w / h, half = 6.3;
+      renderer.setSize(w, h, false);
+      if (asp >= 1) { 
+        cam.top = half; 
+        cam.bottom = -half; 
+        cam.left = -half * asp; 
+        cam.right = half * asp; 
+      }
+      else { cam.left = -half; 
+        cam.right = half; 
+        cam.top = half / asp; 
+        cam.bottom = -half / asp; 
+      }
+      cam.updateProjectionMatrix();
+    }
+    addEventListener('resize', resize); resize();
+
+    const slider = document.getElementById('slider'), nv = document.getElementById('nv');
+    let n = 5, t = -PI, last = performance.now();
+    const SPEED = 0.6; // radians per second; t loops over (-π, π)
+    slider.oninput = () => { 
+      n = parseInt(slider.value, 10); 
+      nv.textContent = 'n = ' + n; 
+    };
+
+    // random colours: three well-separated hues, the top (middle) curve lighter than the two behind it
+    document.getElementById('rand').onclick = () => {
+      const h = Math.random(), step = 0.25 + Math.random() * 0.15;
+      const hues = [h, (h + step) % 1, (h + 2 * step) % 1];
+      CURVES[0].mat.color.setHSL(hues[0], 0.8, 0.38);
+      CURVES[1].mat.color.setHSL(hues[1], 0.75, 0.42);
+      CURVES[2].mat.color.setHSL(hues[2], 0.65, 0.72);
+    };
+
+    function frame(now) {
+      const dt = (now - last) / 1000; 
+      last = now;
+      t += SPEED * dt; 
+      if (t > PI) t -= 2 * PI;
+      update(n, t);
+      renderer.render(scene, cam);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+
+</html>

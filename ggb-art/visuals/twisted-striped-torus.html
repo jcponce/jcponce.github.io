@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Twisted Striped Torus</title>
+  <meta name="claude:search"
+    content="A still op-art image of a blue and white striped, twisted torus seen from inside, with stripes converging into a spiral like a Vasarely illusion. Drag to look around; nothing animates. Similar to a hypnotic vortex or GeoGebra parametric surface.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #fff;
+      overflow: hidden
+    }
+
+    canvas {
+      display: block;
+      touch-action: none;
+      cursor: grab
+    }
+  </style>
+</head>
+
+<body>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    // ---- fixed parameters ----
+    const R = 2, r = 1.35, n = 10, p = 1;
+    const POSITION = 0, OFFCENTRE = 0.9, SIDE = 360, FOV = 90;   // degrees / fractions
+    const DARK = [8, 28, 100], LIGHT = [255, 255, 255];
+    const TAU = Math.PI * 2, NU = 360, NV = 720;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(FOV, innerWidth / innerHeight, 0.005, 100);
+    camera.up.set(0, 0, 0);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // stripe texture, repeated n times -> 2n stripes
+    const tex = new THREE.DataTexture(
+      new Uint8Array([...DARK, 255, ...LIGHT, 255]), 2, 1, THREE.RGBAFormat
+    );
+    tex.magFilter = tex.minFilter = THREE.NearestFilter;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(n, 1);
+    tex.needsUpdate = true;
+
+    // surface: x=(R-r cos u)cos(p u+v), y=(R-r cos u)sin(p u+v), z=r sin u
+    const pos = new Float32Array(
+      (NU + 1) * (NV + 1) * 3), 
+      uv = new Float32Array((NU + 1) * (NV + 1) * 2
+    );
+    const idx = new Uint32Array(NU * NV * 6);
+    let k = 0, q = 0, m = 0;
+    for (let i = 0; i <= NU; i++) {
+      const u = i / NU * TAU, rad = R - r * Math.cos(u), z = r * Math.sin(u);
+      for (let j = 0; j <= NV; j++) {
+        const a = p * u + j / NV * TAU;
+        pos[k++] = rad * Math.cos(a); pos[k++] = rad * Math.sin(a); pos[k++] = z;
+        uv[m++] = j / NV; uv[m++] = i / NU;
+        if (i < NU && j < NV) {
+          const A = i * (NV + 1) + j, B = (i + 1) * (NV + 1) + j;
+          idx.set([A, B, A + 1, B, B + 1, A + 1], q); q += 6;
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(
+      geo, 
+      new THREE.MeshPhongMaterial({ 
+        map: tex, side: THREE.DoubleSide, 
+        shininess: 10, 
+        specular: 0x333333 })
+    );
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const lamp = new THREE.PointLight(0xffffff, 1.0, 0, 1.2);
+    scene.add(lamp);
+
+    // camera inside the tube
+    // initial look direction (radians): yaw turns the view from along the tube (0) toward the inner wall / central column (about 1.57)
+    let yaw = 1.5, pitch = 0;
+    function draw() {
+      const th = POSITION * Math.PI / 180, al = SIDE * Math.PI / 180;
+      const rho = R + OFFCENTRE * r * Math.cos(al);
+      camera.position.set(rho * Math.cos(th), rho * Math.sin(th), OFFCENTRE * r * Math.sin(al));
+      camera.up.set(0, 0, 1);
+      camera.lookAt(camera.position.clone().add(new THREE.Vector3(-Math.sin(th), Math.cos(th), 0)));
+      camera.rotateY(yaw); camera.rotateX(pitch);
+      lamp.position.copy(camera.position);
+      renderer.render(scene, camera);
+    }
+
+    // drag to look around (one re-render per move; no animation loop)
+    let drag = false, lx = 0, ly = 0;
+    const el = renderer.domElement;
+    el.addEventListener('pointerdown', e => { drag = true; lx = e.clientX; ly = e.clientY; el.setPointerCapture(e.pointerId); });
+    el.addEventListener('pointerup', () => drag = false);
+    el.addEventListener('pointermove', e => {
+      if (!drag) return;
+      yaw += (e.clientX - lx) * 0.004;
+      pitch = Math.max(-1.5, Math.min(1.5, pitch + (e.clientY - ly) * 0.004));
+      lx = e.clientX; ly = e.clientY;
+      draw();
+    });
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      draw();
+    });
+    draw();
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Wave Arcs</title>
+  <meta name="claude:search"
+    content="A 2x2 grid of animated concentric semicircle arcs drawn with Three.js, each panel a different colour (blue, green, red, yellow) with its own wave phase. Arcs open and close like a ripple as a time slider runs; play, pause and scrub controls. Inspired by a GeoGebra circular arc animation.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    :root {
+      --bg: #fff;
+      --fg: #333;
+      --border: #999;
+      --btn: #eee;
+      box-sizing: border-box;
+      padding-top: env(safe-area-inset-top, 0px);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #111;
+        --fg: #ccc;
+        --border: #555;
+        --btn: #222;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #111;
+      --fg: #ccc;
+      --border: #555;
+      --btn: #222;
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    #grid {
+      position: fixed;
+      top: env(safe-area-inset-top, 0px);
+      left: 0;
+      right: 0;
+      bottom: calc(52px + env(safe-area-inset-bottom, 0px));
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 10px;
+      padding: 10px;
+    }
+
+    .p {
+      border: 1px solid var(--border);
+      background: #000;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .p canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #ui {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #ui input {
+      flex: 1;
+    }
+
+    #ui button {
+      background: var(--btn);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+
+    #tv {
+      min-width: 5.5em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="grid"></div>
+  <div id="ui">
+    <button id="play">Pause</button>
+    <input id="slider" type="range" min="0" max="18.8496" step="0.01" value="0" aria-label="t">
+    <span id="tv">t = 0.00</span>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const PI = Math.PI, COUNT = 15, M = 100, HW = 0.1, T_MAX = 6 * PI;
+    // per-panel parameters: colour, phase divisor d (k/d), time offset, time multiplier (integer keeps the loop seamless)
+    const PANELS = [
+      { color: '#4fc3f7', d: 5, off: 0, mul: 1 },
+      { color: '#5cff2e', d: 14, off: PI, mul: 1 },
+      { color: '#ff3333', d: 8, off: 0.5, mul: 2 },
+      { color: '#ffee58', d: 4, off: 1.2, mul: 1 }
+    ];
+    const f = x => PI / 2 * Math.sin(x - PI / 2) + PI / 2;
+
+    const grid = document.getElementById('grid');
+    const views = PANELS.map(cfg => {
+      const div = document.createElement('div'); div.className = 'p';
+      const canvas = document.createElement('canvas'); 
+      div.appendChild(canvas); 
+      grid.appendChild(div);
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setClearColor(0x000000);
+      const scene = new THREE.Scene();
+      const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+      const mat = new THREE.MeshBasicMaterial({ color: cfg.color, side: THREE.DoubleSide });
+      const capGeo = new THREE.CircleGeometry(HW, 14);
+      const arcs = [];
+      for (let k = 1; k <= COUNT; k++) {
+        const pos = new Float32Array(M * 2 * 3), idx = [];
+        for (let i = 0; i < M - 1; i++) { const v = i * 2; 
+          idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); 
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setIndex(idx);
+        const mesh = new THREE.Mesh(geo, mat); 
+        mesh.frustumCulled = false;
+        const c0 = new THREE.Mesh(capGeo, mat), c1 = new THREE.Mesh(capGeo, mat);
+        scene.add(mesh, c0, c1);
+        arcs.push({ k, pos, geo, c0, c1 });
+      }
+      return { cfg, div, canvas, renderer, scene, cam, arcs };
+    });
+
+    function resize() {
+      for (const v of views) {
+        const w = v.div.clientWidth, h = v.div.clientHeight;
+        if (!w || !h) continue;
+        v.renderer.setSize(w, h, false);
+        // world window: x in [-16.5,16.5], y in [-1.5,16.5]; widen one axis to keep the aspect
+        let hw = 16.5, hh = 9, cy = 7.5;
+        const asp = w / h;
+        if (asp > hw / hh) hw = hh * asp; else hh = hw / asp;
+        v.cam.left = -hw; 
+        v.cam.right = hw; 
+        v.cam.top = cy + hh; 
+        v.cam.bottom = cy - hh;
+        v.cam.updateProjectionMatrix();
+      }
+    }
+    addEventListener('resize', resize); resize();
+
+    function update(v, t) {
+      const { d, off, mul } = v.cfg, tt = t * mul + off;
+      for (const A of v.arcs) {
+        const k = A.k, th = f(tt + k / d); // arc runs counter-clockwise from angle th to PI
+        for (let i = 0; i < M; i++) {
+          const ang = th + (PI - th) * i / (M - 1), c = Math.cos(ang), s = Math.sin(ang), o = i * 6;
+          A.pos[o] = (k + HW) * c; A.pos[o + 1] = (k + HW) * s;
+          A.pos[o + 3] = (k - HW) * c; A.pos[o + 4] = (k - HW) * s;
+        }
+        A.geo.attributes.position.needsUpdate = true;
+        A.c0.position.set(k * Math.cos(th), k * Math.sin(th), 0);
+        A.c1.position.set(-k, 0, 0);
+      }
+    }
+
+    const slider = document.getElementById('slider'), tv = document.getElementById('tv'), btn = document.getElementById('play');
+    let t = 0, playing = true, last = performance.now();
+    const SPEED = 0.7; // radians per second
+    btn.onclick = () => { playing = !playing; 
+      btn.textContent = playing ? 'Pause' : 'Play'; 
+    };
+    slider.oninput = () => { 
+      t = parseFloat(slider.value); 
+    };
+
+    function frame(now) {
+      const dt = (now - last) / 1000; last = now;
+      if (playing) { 
+        t = (t + SPEED * dt) % T_MAX; slider.value = t; 
+      }
+      tv.textContent = 't = ' + t.toFixed(2);
+      for (const v of views) { update(v, t);
+         v.renderer.render(v.scene, v.cam); 
+        }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+
+</html>

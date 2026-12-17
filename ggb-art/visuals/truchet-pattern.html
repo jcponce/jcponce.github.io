@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Truchet Pattern</title>
+  <meta name="claude:search"
+    content="A Truchet tiling drawn with Three.js: an 18 by 18 grid of square tiles, each holding two quarter-circle arcs in blue on black that join into winding curves and loops. Click or tap anywhere to reshuffle the random tile rotations. Like a GeoGebra Truchet pattern.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: #000;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+      outline: none;
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="c" tabindex="0" aria-label="Truchet pattern. Click to shuffle."></canvas>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    const scene = new THREE.Scene();
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+
+    const R = 2, HW = 0.1, SEG = 14, HP = Math.PI / 2;
+    // base tile: arc c is centred on corner C(2,2) from G to F; arc d on corner A(-2,-2) from E to H
+    const BASE = [
+      { cx: 2, cy: 2, a0: Math.PI, a1: 3 * HP },
+      { cx: -2, cy: -2, a0: 0, a1: HP }
+    ];
+    const COORDS = []; for (let k = -34; k <= 34; k += 4) COORDS.push(k);
+    const ARCS = COORDS.length * COORDS.length * 2;
+    const VPA = (SEG + 1) * 2; // vertices per arc
+
+    const pos = new Float32Array(ARCS * VPA * 3), idx = [];
+    for (let n = 0; n < ARCS; n++) {
+      const base = n * VPA;
+      for (let i = 0; i < SEG; i++) { const v = base + i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x6b8cff, side: THREE.DoubleSide }));
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+
+    function shuffle() {
+      let o = 0;
+      for (const b of COORDS) for (const a of COORDS) {
+        const th = Math.floor(Math.random() * 4) * HP; // random rotation from {0, π/2, π, 3π/2}
+        const ct = Math.cos(th), st = Math.sin(th);
+        for (const arc of BASE) {
+          const cx = a + arc.cx * ct - arc.cy * st, cy = b + arc.cx * st + arc.cy * ct;
+          for (let i = 0; i <= SEG; i++) {
+            const ang = arc.a0 + th + (arc.a1 - arc.a0) * i / SEG, c = Math.cos(ang), s = Math.sin(ang);
+            pos[o++] = cx + (R + HW) * c; pos[o++] = cy + (R + HW) * s; pos[o++] = 0;
+            pos[o++] = cx + (R - HW) * c; pos[o++] = cy + (R - HW) * s; pos[o++] = 0;
+          }
+        }
+      }
+      geo.attributes.position.needsUpdate = true;
+      renderer.render(scene, cam);
+    }
+
+    function resize() {
+      const w = innerWidth, h = innerHeight, asp = w / h, half = 20; // the shorter side spans 26 units
+      renderer.setSize(w, h, false);
+      if (asp >= 1) { cam.top = half; cam.bottom = -half; cam.left = -half * asp; cam.right = half * asp; }
+      else { cam.left = -half; cam.right = half; cam.top = half / asp; cam.bottom = -half / asp; }
+      cam.updateProjectionMatrix();
+      renderer.render(scene, cam);
+    }
+    addEventListener('resize', resize);
+    canvas.addEventListener('click', shuffle);
+    canvas.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); shuffle(); } });
+    resize(); shuffle();
+  </script>
+</body>
+
+</html>

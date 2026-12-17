@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Rainbow Curve</title>
+  <meta name="claude:search"
+    content="An animated rainbow-coloured parametric curve drawn with Three.js. A looping, wavy ribbon sweeps around an arc while a time slider t runs from 0 to 2π. Play, pause and scrub controls. Similar to a GeoGebra Lissajous or spirograph style curve.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    :root {
+      --bg: #000;
+      --fg: #ccc;
+      box-sizing: border-box;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #ui {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #ui input {
+      flex: 1;
+      accent-color: rgb(136, 197, 238);
+    }
+
+    #ui button {
+      background: #222;
+      color: var(--fg);
+      border: 1px solid #444;
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+
+    #tv {
+      min-width: 5.5em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <button id="play">Pause</button>
+    <input id="slider" type="range" min="0" max="6.28318" step="0.01" value="0" aria-label="t">
+    <span id="tv">t = 0.00</span>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const a = 26, b = 20, N = 1400, S_MAX = 6 * Math.PI / 4, W = 0.11;
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    const scene = new THREE.Scene();
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+
+    // curve point for parameter s at time t
+    function pt(s, t) {
+      const x = a * s, p = x + b * t;
+      const F = Math.sin(2 * p) * x / (3 * a);
+      const G = (2 * Math.cos(p) + 0.2 * Math.cos(3 * p)) * x / (3 * a);
+      const ang = s + t, r = 10 + G;
+      return [r * Math.cos(ang) - F * Math.sin(ang), r * Math.sin(ang) + F * Math.cos(ang)];
+    }
+
+    // ribbon geometry: 2 vertices per sample
+    const pos = new Float32Array(N * 2 * 3), col = new Float32Array(N * 2 * 3);
+    const idx = [];
+    const c = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      c.setHSL((i / (N - 1)) * 0.97, 1, 0.55);
+      for (let k = 0; k < 2; k++) {
+        const o = (i * 2 + k) * 3;
+        col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b;
+      }
+      if (i < N - 1) { const v = i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+
+    const P = new Array(N);
+    function update(t) {
+      for (let i = 0; i < N; i++) P[i] = pt(S_MAX * i / (N - 1), t);
+      for (let i = 0; i < N; i++) {
+        const p0 = P[Math.max(i - 1, 0)], p1 = P[Math.min(i + 1, N - 1)];
+        let dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+        const l = Math.hypot(dx, dy) || 1;
+        const nx = -dy / l * W, ny = dx / l * W;
+        const o = i * 6;
+        pos[o] = P[i][0] + nx; pos[o + 1] = P[i][1] + ny; pos[o + 2] = 0;
+        pos[o + 3] = P[i][0] - nx; pos[o + 4] = P[i][1] - ny; pos[o + 5] = 0;
+      }
+      geo.attributes.position.needsUpdate = true;
+    }
+
+    function resize() {
+      const w = innerWidth, h = innerHeight;
+      renderer.setSize(w, h, false);
+      const half = 17, asp = w / h;
+      if (asp >= 1) { cam.top = half; cam.bottom = -half; cam.left = -half * asp; cam.right = half * asp; }
+      else { cam.left = -half; cam.right = half; cam.top = half / asp; cam.bottom = -half / asp; }
+      cam.updateProjectionMatrix();
+    }
+    addEventListener('resize', resize); resize();
+
+    const slider = document.getElementById('slider'), tv = document.getElementById('tv'), btn = document.getElementById('play');
+    let t = 0, playing = true, last = performance.now();
+    const SPEED = 0.25; // radians per second
+    btn.onclick = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; };
+    slider.oninput = () => { t = parseFloat(slider.value); };
+
+    function frame(now) {
+      const dt = (now - last) / 1000; last = now;
+      if (playing) { t = (t + SPEED * dt) % (2 * Math.PI); slider.value = t; }
+      tv.textContent = 't = ' + t.toFixed(2);
+      update(t);
+      renderer.render(scene, cam);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+
+</html>

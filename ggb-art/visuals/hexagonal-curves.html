@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Hexagonal Arcs</title>
+  <meta name="claude:search"
+    content="An animated set of ten nested hexagon-like arcs drawn with Three.js, shading from green in the centre to blue on the outside. Each arc rotates at a different speed as a slider s runs from 0 to 2π, with play, pause and scrub controls. Superellipse-style polar curves, like a GeoGebra drawing.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    :root {
+      --bg: #000;
+      --fg: #ccc;
+      box-sizing: border-box;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #ui {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #ui input {
+      flex: 1;
+      accent-color: #3b82f6;
+    }
+
+    #ui button {
+      background: #222;
+      color: var(--fg);
+      border: 1px solid #444;
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+
+    #tv {
+      min-width: 5.5em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <button id="play">Pause</button>
+    <input id="slider" type="range" min="0" max="6.28318" step="0.01" value="0" aria-label="s">
+    <span id="tv">s = 0.00</span>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    const n = 50, k = 2.5, m = 3, J = 10, M = 240, HW = 0.1;
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    const scene = new THREE.Scene();
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+
+    const R = x => Math.pow(Math.pow(Math.cos(m * x / 2), n) + Math.pow(Math.sin(m * x / 2), n), 1 / (k * n));
+
+    const green = new THREE.Color('#3f8f2b'), blue = new THREE.Color('#3b82f6');
+    const arcs = [];
+    for (let j = 1; j <= J; j++) {
+      const pos = new Float32Array(M * 2 * 3), idx = [];
+      for (let i = 0; i < M - 1; i++) { const v = i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      const color = green.clone().lerp(blue, (j - 1) / (J - 1));
+      const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      // round end caps
+      const capGeo = new THREE.CircleGeometry(HW, 16);
+      const c0 = new THREE.Mesh(capGeo, mat), c1 = new THREE.Mesh(capGeo, mat);
+      scene.add(c0, c1);
+      arcs.push({ j, pos, geo, c0, c1 });
+    }
+
+    const P = new Array(M);
+    function update(s) {
+      for (const A of arcs) {
+        const j = A.j, t0 = j * s;
+        for (let i = 0; i < M; i++) {
+          const t = t0 + Math.PI * i / (M - 1), r = j / R(t);
+          P[i] = [r * Math.cos(t), r * Math.sin(t)];
+        }
+        for (let i = 0; i < M; i++) {
+          const p0 = P[Math.max(i - 1, 0)], p1 = P[Math.min(i + 1, M - 1)];
+          const dx = p1[0] - p0[0], dy = p1[1] - p0[1], l = Math.hypot(dx, dy) || 1;
+          const nx = -dy / l * HW, ny = dx / l * HW, o = i * 6;
+          A.pos[o] = P[i][0] + nx; A.pos[o + 1] = P[i][1] + ny;
+          A.pos[o + 3] = P[i][0] - nx; A.pos[o + 4] = P[i][1] - ny;
+        }
+        A.geo.attributes.position.needsUpdate = true;
+        A.c0.position.set(P[0][0], P[0][1], 0);
+        A.c1.position.set(P[M - 1][0], P[M - 1][1], 0);
+      }
+    }
+
+    function resize() {
+      const w = innerWidth, h = innerHeight;
+      renderer.setSize(w, h, false);
+      const half = 13, asp = w / h;
+      if (asp >= 1) { cam.top = half; cam.bottom = -half; cam.left = -half * asp; cam.right = half * asp; }
+      else { cam.left = -half; cam.right = half; cam.top = half / asp; cam.bottom = -half / asp; }
+      cam.updateProjectionMatrix();
+    }
+    addEventListener('resize', resize); resize();
+
+    const slider = document.getElementById('slider'), tv = document.getElementById('tv'), btn = document.getElementById('play');
+    let s = 0, playing = true, last = performance.now();
+    const SPEED = 0.15; // radians per second
+    btn.onclick = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; };
+    slider.oninput = () => { s = parseFloat(slider.value); };
+
+    function frame(now) {
+      const dt = (now - last) / 1000; last = now;
+      if (playing) { s = (s + SPEED * dt) % (2 * Math.PI); slider.value = s; }
+      tv.textContent = 's = ' + s.toFixed(2);
+      update(s);
+      renderer.render(scene, cam);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+
+</html>

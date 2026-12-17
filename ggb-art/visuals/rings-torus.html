@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Breathing Ring Torus</title>
+  <meta name="claude:search"
+    content="An animated 3D scene of colourful rainbow rings arranged into a tubular donut shape, with four grey spheres orbiting through them. Rings swell as a sphere passes through and shrink otherwise. Drag to orbit the camera. Similar to a generative art or kinetic sculpture.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #000;
+      overflow: hidden
+    }
+
+    canvas {
+      display: block
+    }
+
+    #hint {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      text-align: center;
+      color: #888;
+      font: 12px system-ui, sans-serif;
+      pointer-events: none
+    }
+  </style>
+</head>
+
+<body>
+  <div id="hint">Drag to orbit · scroll to zoom</div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script>
+    const N = 32;            // number of rings
+    const R = 4;             // torus major radius (core circle)
+    const R_MIN = 0.28, R_MAX = 1.8;  // ring radius range
+    const TUBE = 0.06;       // ring wire thickness
+    const SPHERE_R = 0.9;
+    const SPEED = 0.25;      // sphere angular speed (rad/s)
+    const WIDTH = 0.38;      // angular half-width of "passing through" zone
+    const A = 72, B = 10;    // segments around ring / around tube
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 5, 12);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.6;
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+    const key = new THREE.PointLight(0xffffff, 1.1, 0, 2);
+    key.position.set(6, 9, 8); scene.add(key);
+    // const fill = new THREE.PointLight(0xffffff, 0.6, 0, 2);
+    // fill.position.set(-8, -4, -6); scene.add(fill);
+
+    // shared index buffer
+    const idx = [];
+    for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) {
+      const a = i * (B + 1) + j, b = (i + 1) * (B + 1) + j;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+
+    const rings = [];
+    for (let i = 0; i < N; i++) {
+      const theta = (i / N) * Math.PI * 2;
+      const geo = new THREE.BufferGeometry();
+      const n = (A + 1) * (B + 1);
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      geo.setIndex(idx);
+      const color = new THREE.Color().setHSL(i / N, 1, 0.5);
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.1, emissive: color, emissiveIntensity: 0.18 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      rings.push({ theta, geo, radius: R_MIN, u: new THREE.Vector3(Math.cos(theta), 0, Math.sin(theta)), w: new THREE.Vector3(-Math.sin(theta), 0, Math.cos(theta)) });
+    }
+
+    function updateRing(r) {
+      const pos = r.geo.attributes.position, nor = r.geo.attributes.normal;
+      const cx = R * r.u.x, cz = R * r.u.z;
+      let k = 0;
+      for (let i = 0; i <= A; i++) {
+        const a = (i / A) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        // n = ca*u + sa*up
+        const nx = ca * r.u.x, ny = sa, nz = ca * r.u.z;
+        const px = cx + r.radius * nx, py = r.radius * ny, pz = cz + r.radius * nz;
+        for (let j = 0; j <= B; j++) {
+          const b = (j / B) * Math.PI * 2, cb = Math.cos(b), sb = Math.sin(b);
+          const vx = cb * nx + sb * r.w.x, vy = cb * ny, vz = cb * nz + sb * r.w.z;
+          pos.setXYZ(k, px + TUBE * vx, py + TUBE * vy, pz + TUBE * vz);
+          nor.setXYZ(k, vx, vy, vz);
+          k++;
+        }
+      }
+      pos.needsUpdate = true; nor.needsUpdate = true;
+    }
+
+    // four spheres
+    const sphereMat = new THREE.MeshStandardMaterial({ color: 0xbbbbbb, roughness: 0.45, metalness: 0.0 });
+    const spheres = [];
+    for (let s = 0; s < 4; s++) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(SPHERE_R, 48, 32), sphereMat);
+      scene.add(m);
+      spheres.push({ mesh: m, phase: s * Math.PI / 2 });
+    }
+
+    function angDist(a, b) {
+      let d = (a - b) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d);
+    }
+
+    const clock = new THREE.Clock();
+    function tick() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      for (const s of spheres) {
+        s.angle = s.phase + t * SPEED;
+        s.mesh.position.set(R * Math.cos(s.angle), 0.25 * Math.sin(t * 0.9 + s.phase * 2), R * Math.sin(s.angle));
+      }
+
+      for (const r of rings) {
+        // is any sphere passing through this ring?
+        let influence = 0;
+        for (const s of spheres) {
+          const d = angDist(r.theta, s.angle) / WIDTH;
+          influence = Math.max(influence, Math.exp(-d * d));
+        }
+        const target = R_MIN + (R_MAX - R_MIN) * influence;
+        // grow quickly when a sphere passes, shrink slowly otherwise
+        const rate = target > r.radius ? 7 : 2.2;
+        r.radius += (target - r.radius) * (1 - Math.exp(-rate * dt));
+        updateRing(r);
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    }
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+    tick();
+  </script>
+</body>
+
+</html>
