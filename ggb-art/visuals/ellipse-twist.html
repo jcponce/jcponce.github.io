@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twisting ellipses</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<script type="module">
+/*
+ * Twisting ellipses (Three.js version of a GeoGebra construction)
+ *
+ * GeoGebra:  A=(-1,0), B=(1,0), C=(0.68,0.74), c=Ellipse(A,B,C)
+ *            B_j = Rotate(Dilate(c, (31-j)/2, (0,0)), 0.1*j*(1-2a), (0,0)),  j = 1..30
+ *            a oscillates between 0 and 1
+ */
+import * as THREE from 'three';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+
+// ---------- Parameters ----------
+const COUNT = 30;
+const PERIOD = 20;          // seconds for a full 0 -> 1 -> 0 oscillation of "a"
+const HALF_W = 21;          // world units that must fit horizontally (half width)
+const HALF_H = 14.5;        // world units that must fit vertically (half height)
+
+// ---------- Base ellipse from foci A, B and point C ----------
+const A = new THREE.Vector2(-1, 0);
+const B = new THREE.Vector2(1, 0);
+const C = new THREE.Vector2(0.68, 0.74);
+
+const semiMajor = (C.distanceTo(A) + C.distanceTo(B)) / 2;
+const focal = A.distanceTo(B) / 2;
+const semiMinor = Math.sqrt(semiMajor * semiMajor - focal * focal);
+// Foci lie on the x-axis and the centre is the origin, so the ellipse is axis-aligned.
+
+// ---------- Renderer / camera ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x000000);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+
+// ---------- Shared ellipse geometry (scaled and rotated per object) ----------
+const SEGMENTS = 360;
+const pts = [];
+for (let i = 0; i <= SEGMENTS; i++) {
+  const t = (i / SEGMENTS) * Math.PI * 2;
+  pts.push(semiMajor * Math.cos(t), semiMinor * Math.sin(t), 0);
+}
+const geometry = new LineGeometry();
+geometry.setPositions(pts);
+
+// GeoGebra colour values outside [0, 1] are reflected (triangle wave)
+const tri = (x) => { const m = ((x % 2) + 2) % 2; return m <= 1 ? m : 2 - m; };
+
+const ellipses = [];
+for (let j = 1; j <= COUNT; j++) {
+  const k = 31 - j;
+  const color = new THREE.Color().setRGB(0.87, tri(k / 15), 1);   // SetDynamicColor(B_j, 0.87, k/15, 1)
+  const material = new LineMaterial({ color, linewidth: 2, worldUnits: false });
+  const line = new Line2(geometry, material);
+  line.scale.setScalar((31 - j) / 2);          // Dilate about the origin
+  line.renderOrder = j;
+  line.material.depthTest = false;
+  scene.add(line);
+  ellipses.push(line);
+}
+
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h);
+
+  // Fit the whole figure, centred, whatever the window shape
+  const unitsPerPx = Math.max((2 * HALF_W) / w, (2 * HALF_H) / h);
+  const viewW = w * unitsPerPx;
+  const viewH = h * unitsPerPx;
+  camera.left = -viewW / 2;
+  camera.right = viewW / 2;
+  camera.top = viewH / 2;
+  camera.bottom = -viewH / 2;
+  camera.updateProjectionMatrix();
+
+  const lw = THREE.MathUtils.clamp(Math.min(w, h) / 380, 1.4, 3.5);
+  ellipses.forEach((line) => {
+    line.material.resolution.set(w, h);
+    line.material.linewidth = lw;
+  });
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- Animation ----------
+const clock = new THREE.Clock();
+
+renderer.setAnimationLoop(() => {
+  const time = clock.getElapsedTime();
+  const a = 0.5 - 0.5 * Math.cos((2 * Math.PI * time) / PERIOD);   // oscillates 0 -> 1 -> 0
+
+  for (let j = 1; j <= COUNT; j++) {
+    // f(x) = (1 - a)(0.8x) + a(-0.8x), evaluated at x = A_j / 4 = j / 8
+    const x = j / 8;
+    ellipses[j - 1].rotation.z = (1 - a) * 0.8 * x + a * (-0.8 * x);
+  }
+
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
