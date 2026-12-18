@@ -19,11 +19,9 @@
       touch-action: none;
     }
 
-    #grow {
+    #grow,
+    #save {
       position: fixed;
-      top: 16px;
-      left: 50%;
-      transform: translateX(-50%);
       padding: 10px 22px;
       border: 0;
       border-radius: 999px;
@@ -35,8 +33,23 @@
       transition: background .4s, transform .1s;
     }
 
+    #grow {
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
     #grow:active {
       transform: translateX(-50%) scale(.96);
+    }
+
+    #save {
+      left: 16px;
+      bottom: 16px;
+    }
+
+    #save:active {
+      transform: scale(.96);
     }
   </style>
   <script type="importmap">
@@ -50,11 +63,13 @@
 
 <body>
   <button id="grow">Grow new tree</button>
+  <button id="save">Save image</button>
   <script type="module">
     /*
      * Random fractal tree, grown layer by layer (Three.js version)
      * Move the pointer left/right to change the branching angle.
      * Click/tap the canvas or press the button to grow a new tree with a new colour.
+     * "Save image" downloads the current tree as a PNG.
      */
     import * as THREE from 'three';
 
@@ -236,15 +251,47 @@
       mesh.frustumCulled = false;
       scene.add(mesh);
 
-      // Tint the button with the tree's colour
-      button.style.background = '#' + palette.bright.getHexString();
+      // Tint the buttons with the tree's colour
+      const tint = '#' + palette.bright.getHexString();
+      button.style.background = tint;
+      saveButton.style.background = tint;
 
       startTime = performance.now();
       dirty = true;
     }
 
+    // ---------- Save the current tree as a PNG ----------
+    function saveImage() {
+      if (!mesh) return;
+
+      // Render the fully grown tree, even if the animation is still running
+      const previousTime = material.uniforms.uTime.value;
+      material.uniforms.uTime.value = (layerCount + 1) * LAYER_DURATION;
+      renderer.render(scene, camera);
+
+      // toBlob is called straight after render, so the drawing buffer is still intact
+      renderer.domElement.toBlob((blob) => {
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'fractal-tree-' + Date.now() + '.png';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      }, 'image/png');
+
+      // Restore the animation state
+      material.uniforms.uTime.value = previousTime;
+      dirty = true;
+    }
+
     const button = document.getElementById('grow');
+    const saveButton = document.getElementById('save');
     button.addEventListener('click', growNewTree);
+    saveButton.addEventListener('click', saveImage);
     renderer.domElement.addEventListener('pointerdown', (e) => {
       pointerFrac = e.clientX / window.innerWidth;
       growNewTree();
