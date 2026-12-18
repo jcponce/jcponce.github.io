@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Random fractal tree</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      touch-action: none;
+    }
+
+    #grow {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 22px;
+      border: 0;
+      border-radius: 999px;
+      font: 600 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #020202;
+      background: #b030c0;
+      cursor: pointer;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, .5);
+      transition: background .4s, transform .1s;
+    }
+
+    #grow:active {
+      transform: translateX(-50%) scale(.96);
+    }
+  </style>
+  <script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+
+<body>
+  <button id="grow">Grow new tree</button>
+  <script type="module">
+    /*
+     * Random fractal tree, grown layer by layer (Three.js version)
+     * Move the pointer left/right to change the branching angle.
+     * Click/tap the canvas or press the button to grow a new tree with a new colour.
+     */
+    import * as THREE from 'three';
+
+    // ---------- Parameters ----------
+    const LAYER_DURATION = 0.4;     // seconds each layer takes to grow
+    const MAX_SEGMENTS = 150000;    // safety cap
+    const MIN_ANGLE = Math.PI / 8;
+    const MAX_ANGLE = Math.PI / 2;
+
+    const rand = (a, b) => a + Math.random() * (b - a);
+
+    // ---------- Renderer / camera ----------
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setClearColor(0x000000);
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, 0, -10, 10);
+
+    // ---------- Instanced capsule shader (one quad per branch) ----------
+    const material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uDur: { value: LAYER_DURATION },
+        uPx: { value: 1 }          // world units per device pixel
+      },
+      vertexShader: /* glsl */`
+    attribute vec2 aStart;
+    attribute vec2 aEnd;
+    attribute float aWidth;
+    attribute float aLayer;
+    attribute vec3 aColor;
+    uniform float uTime;
+    uniform float uDur;
+    uniform float uPx;
+    varying vec2 vP;
+    varying float vL;
+    varying float vR;
+    varying vec3 vColor;
+
+    void main() {
+      float p = clamp((uTime - aLayer * uDur) / uDur, 0.0, 1.0);
+      p = 1.0 - (1.0 - p) * (1.0 - p);               // ease-out
+      vColor = aColor;
+      if (p <= 0.0) { 
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0); 
+        vP = vec2(0.0); vL = 0.0; vR = 0.0; return; 
+      }
+
+      vec2 full = aEnd - aStart;
+      float fl = length(full);
+      vec2 dir = full / max(fl, 1e-5);
+      vec2 perp = vec2(-dir.y, dir.x);
+
+      float L = fl * p;
+      float r = max(aWidth * 0.5, uPx * 0.6);
+      float m = uPx;                                  // margin for anti-aliasing
+
+      float x = mix(-(r + m), L + r + m, position.x);
+      float y = position.y * (r + m);
+      vP = vec2(x, y); vL = L; vR = r;
+
+      vec2 world = aStart + dir * x + perp * y;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(world, 0.0, 1.0);
+    }
+  `,
+      fragmentShader: /* glsl */`
+    uniform float uPx;
+    varying vec2 vP;
+    varying float vL;
+    varying float vR;
+    varying vec3 vColor;
+
+    void main() {
+      float dx = vP.x - clamp(vP.x, 0.0, vL);
+      float d = length(vec2(dx, vP.y)) - vR;          // capsule distance (round caps)
+      float a = clamp(0.5 - d / uPx, 0.0, 1.0);
+      if (a <= 0.0) discard;
+      gl_FragColor = vec4(vColor, a);
+      #include <colorspace_fragment>
+    }
+  `
+    });
+
+    let mesh = null;
+    let layerCount = 1;
+    let startTime = 0;
+
+    // ---------- Palette (new random hue for every tree) ----------
+    function makePalette() {
+      const h = Math.random();
+      const trunk = new THREE.Color().setHSL(h, 0.72, 0.35);
+      const bright = new THREE.Color().setHSL(h, 0.72, 0.57);
+      const white = new THREE.Color().setRGB(0.91, 0.94, 0.93);
+      return {
+        hue: h,
+        bright,
+        at(depth) {
+          if (depth === 0) return trunk.clone();
+          const f = Math.min(1, (depth - 1) / 5);
+          return bright.clone().lerp(white, Math.pow(f, 0.85));
+        }
+      };
+    }
+
+    // ---------- Tree generation (breadth-first, so layers are in drawing order) ----------
+    function buildTree(maxAngle, palette) {
+      const starts = [], ends = [], widths = [], layers = [], colors = [];
+      let level = [{ x: 0, y: 0, h: 0, cs: 1, len: rand(80, 140) }];
+      let depth = 0;
+      let count = 0;
+
+      while (level.length && count < MAX_SEGMENTS) {
+        const next = [];
+        const col = palette.at(depth);
+        for (const n of level) {
+          const sw = 1 + (n.len - 1) / 139 * 9;            // map(len, 1, 140, 1, 10)
+          const ex = n.x + Math.sin(n.h) * n.len * n.cs;
+          const ey = n.y + Math.cos(n.h) * n.len * n.cs;
+          starts.push(n.x, n.y);
+          ends.push(ex, ey);
+          widths.push(sw * n.cs);
+          layers.push(depth);
+          colors.push(col.r, col.g, col.b);
+          count++;
+
+          const nl = n.len * 0.67;
+          if (nl > 2) {
+            const branches = Math.random() < 0.5 ? 2 : 3;
+            for (let i = 0; i < branches; i++) {
+              next.push({
+                x: ex, y: ey,
+                h: n.h + rand(-maxAngle, maxAngle),
+                cs: n.cs * rand(0.8, 1.2),
+                len: nl
+              });
+            }
+          }
+        }
+        level = next;
+        depth++;
+      }
+      layerCount = depth;
+
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(
+        new Float32Array([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0]), 3));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      geo.setAttribute('aStart', new THREE.InstancedBufferAttribute(new Float32Array(starts), 2));
+      geo.setAttribute('aEnd', new THREE.InstancedBufferAttribute(new Float32Array(ends), 2));
+      geo.setAttribute('aWidth', new THREE.InstancedBufferAttribute(new Float32Array(widths), 1));
+      geo.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(layers), 1));
+      geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(new Float32Array(colors), 3));
+      geo.instanceCount = count;
+      return geo;
+    }
+
+    // ---------- Pointer controls ----------
+    let pointerFrac = 0.4;   // 0..1 across the width, drives the branching angle
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.target.closest && e.target.closest('button')) return;
+      pointerFrac = e.clientX / window.innerWidth;
+    });
+
+    function growNewTree() {
+      const maxAngle = MIN_ANGLE + (MAX_ANGLE - MIN_ANGLE) * THREE.MathUtils.clamp(pointerFrac, 0, 1);
+      const palette = makePalette();
+
+      if (mesh) {
+        scene.remove(mesh);
+        mesh.geometry.dispose();
+      }
+      mesh = new THREE.Mesh(buildTree(maxAngle, palette), material);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+
+      // Tint the button with the tree's colour
+      button.style.background = '#' + palette.bright.getHexString();
+
+      startTime = performance.now();
+      dirty = true;
+    }
+
+    const button = document.getElementById('grow');
+    button.addEventListener('click', growNewTree);
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointerFrac = e.clientX / window.innerWidth;
+      growNewTree();
+    });
+
+    // ---------- Resize ----------
+    let dirty = true;
+
+    function resize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      renderer.setSize(w, h);
+
+      // Show at least 500 units of height and 560 units of width
+      const viewH = Math.max(500, 560 * h / w);
+      const viewW = viewH * w / h;
+      camera.left = -viewW / 2;
+      camera.right = viewW / 2;
+      camera.top = viewH;
+      camera.bottom = 0;
+      camera.updateProjectionMatrix();
+
+      material.uniforms.uPx.value = viewH / (h * renderer.getPixelRatio());
+      dirty = true;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // ---------- Main loop ----------
+    growNewTree();
+
+    renderer.setAnimationLoop(() => {
+      const elapsed = (performance.now() - startTime) / 1000;
+      const growing = elapsed < (layerCount + 1) * LAYER_DURATION;
+      if (growing || dirty) {
+        material.uniforms.uTime.value = elapsed;
+        renderer.render(scene, camera);
+        dirty = false;
+      }
+    });
+  </script>
+</body>
+
+</html>
